@@ -3,6 +3,7 @@ import { onAuthStateChanged, type User } from 'firebase/auth';
 import { BetTrackerView } from './components/BetTrackerView';
 import { GamesExplorer } from './components/GamesExplorer';
 import { BetSlipModal, LegalModal, ProModal, ShareCardModal } from './components/Modals';
+import { PickemPropsView } from './components/PickemPropsView';
 import { SimpleDfsBuilder } from './components/SimpleDfsBuilder';
 import {
   calcParlayPayout,
@@ -37,7 +38,7 @@ import {
 import type { SimulatedLineup, Site, Sport } from './types/dfs';
 import { buildShareText, type ShareCardPayload } from './utils/shareCard';
 
-type AppTab = 'GAMES' | 'DFS' | 'TRACKER';
+type AppTab = 'GAMES' | 'PICKEM' | 'DFS' | 'TRACKER';
 
 export default function App() {
   const [tab, setTab] = useState<AppTab>('GAMES');
@@ -445,8 +446,8 @@ export default function App() {
             </div>
           )}
 
-          {/* GIANT BRIGHT 3-BUTTON NAVIGATION */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
+          {/* GIANT BRIGHT 4-BUTTON NAVIGATION */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10 }}>
             <button
               type="button"
               onClick={() => setTab('GAMES')}
@@ -460,9 +461,28 @@ export default function App() {
                 color: tab === 'GAMES' ? '#ffffff' : '#0f172a',
               }}
             >
-              <div style={{ fontSize: 16, fontWeight: 900 }}>🔍 Today&apos;s Games &amp; Best Bets</div>
+              <div style={{ fontSize: 15, fontWeight: 900 }}>🔍 Today&apos;s Games &amp; Bets</div>
               <div style={{ fontSize: 12, fontWeight: 600, opacity: tab === 'GAMES' ? 0.94 : 0.72, marginTop: 3 }}>
-                Browse {games.length} NFL, NBA, NHL &amp; College games, props &amp; payouts
+                Browse {games.length} NFL, NBA, NHL &amp; College games &amp; odds
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTab('PICKEM')}
+              className="btn-pop"
+              style={{
+                textAlign: 'left',
+                padding: '14px 16px',
+                borderRadius: 16,
+                border: tab === 'PICKEM' ? '2.5px solid #6d28d9' : '2px solid #ddd6fe',
+                background: tab === 'PICKEM' ? '#7c3aed' : '#ffffff',
+                color: tab === 'PICKEM' ? '#ffffff' : '#0f172a',
+              }}
+            >
+              <div style={{ fontSize: 15, fontWeight: 900 }}>🎯 Pick&apos;em Props (More/Less)</div>
+              <div style={{ fontSize: 12, fontWeight: 600, opacity: tab === 'PICKEM' ? 0.94 : 0.72, marginTop: 3 }}>
+                PrizePicks, Underdog &amp; Dabble +EV prop slip builder
               </div>
             </button>
 
@@ -479,9 +499,9 @@ export default function App() {
                 color: tab === 'DFS' ? '#ffffff' : '#0f172a',
               }}
             >
-              <div style={{ fontSize: 16, fontWeight: 900 }}>⚡ Build DFS Lineups (3 Steps)</div>
+              <div style={{ fontSize: 15, fontWeight: 900 }}>⚡ Build DFS Lineups</div>
               <div style={{ fontSize: 12, fontWeight: 600, opacity: tab === 'DFS' ? 0.94 : 0.72, marginTop: 3 }}>
-                Auto-build DraftKings &amp; FanDuel lineups for NFL, NBA, NHL &amp; MLB
+                3-step DraftKings &amp; FanDuel lineups (NFL, NBA, NHL, MLB)
               </div>
             </button>
 
@@ -498,11 +518,11 @@ export default function App() {
                 color: tab === 'TRACKER' ? '#ffffff' : '#0f172a',
               }}
             >
-              <div style={{ fontSize: 16, fontWeight: 900 }}>
+              <div style={{ fontSize: 15, fontWeight: 900 }}>
                 📊 My Bet Tracker {user ? `(${savedSlips.length})` : ''}
               </div>
               <div style={{ fontSize: 12, fontWeight: 600, opacity: tab === 'TRACKER' ? 0.94 : 0.72, marginTop: 3 }}>
-                Track your wins, profit/loss record &amp; saved DFS lineups
+                Track wins, profit/loss record &amp; saved DFS lineups
               </div>
             </button>
           </div>
@@ -525,6 +545,33 @@ export default function App() {
               notify(`⚡ Switched to ${sport === 'NFL_SD' ? 'Patriots @ Chiefs Showdown' : sport} DFS Lineup Builder!`);
             }}
             onOpenSlipModal={() => setSlipModalOpen(true)}
+          />
+        )}
+
+        {tab === 'PICKEM' && (
+          <PickemPropsView
+            stake={stake}
+            onChangeStake={setStake}
+            onSaveEntryToTracker={async (entry) => {
+              try {
+                const signedIn = await ensureSignedInUser();
+                if (!signedIn) return;
+                await createBetSlipRecord(signedIn.uid, {
+                  title: entry.title,
+                  betType: 'PARLAY',
+                  stake: entry.stake,
+                  combinedOdds: entry.combinedOdds,
+                  potentialPayout: entry.potentialPayout,
+                  picks: entry.picks,
+                });
+                setTab('TRACKER');
+                notify(`💾 Saved ${entry.title} to My Bet Tracker!`);
+              } catch {
+                notify('⚠️ Could not save Pick\'em entry. Please try again.');
+              }
+            }}
+            onShareEntry={(payload) => setSharePayload(payload)}
+            onNotify={notify}
           />
         )}
 

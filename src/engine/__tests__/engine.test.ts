@@ -167,4 +167,29 @@ describe('SimForge DFS Core Engine', () => {
     const parsed = parseCustomProjectionsCSV(sampleUpload, slate.players);
     expect(parsed.matched).toBe(slate.players.length);
   });
+
+  it('auto-builds positive-EV Pickem entries for PrizePicks, Underdog, and Dabble enforcing 2+ teams', async () => {
+    const {
+      autoBuildBestPickemEntry,
+      evaluatePickemSlip,
+      PICKEM_PROPS_DEC21,
+      SLIP_STRUCTURES,
+    } = await import('../../data/pickem');
+
+    for (const [platform, structId] of [
+      ['PRIZEPICKS', 'pp_5_flex'],
+      ['UNDERDOG', 'ud_3_std'],
+      ['DABBLE', 'db_6_all'],
+    ] as const) {
+      const struct = SLIP_STRUCTURES.find((s) => s.id === structId)!;
+      const legs = autoBuildBestPickemEntry(PICKEM_PROPS_DEC21, platform, struct);
+      expect(legs.length).toBe(struct.legs);
+
+      const ev = evaluatePickemSlip(legs, struct, 25);
+      expect(ev.validTeamCount).toBe(true);
+      expect(ev.uniqueTeams).toBeGreaterThanOrEqual(2);
+      expect(ev.expectedRoiPct).toBeGreaterThan(0);
+      expect(ev.topPayout).toBe(25 * struct.maxMult);
+    }
+  });
 });
