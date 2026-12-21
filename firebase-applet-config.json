@@ -1,0 +1,11 @@
+{
+  "apiKey": "AIzaSyB_AkrRM_9KliRgBjt9uTXr6oyVODDBkvo",
+  "appId": "1:450391849194:web:fd0923fbac4cb991e7ff93",
+  "authDomain": "simforge-dfs-2026.firebaseapp.com",
+  "messagingSenderId": "450391849194",
+  "projectId": "simforge-dfs-2026",
+  "projectNumber": "450391849194",
+  "storageBucket": "simforge-dfs-2026.firebasestorage.app",
+  "version": "2",
+  "firestoreDatabaseId": "simforge-dfs-db"
+}

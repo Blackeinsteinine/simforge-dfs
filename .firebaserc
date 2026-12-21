@@ -1,0 +1,6 @@
+{
+  "projects": {
+    "default": "simforge-dfs-2026",
+    "production": "simforge-dfs-2026"
+  }
+}

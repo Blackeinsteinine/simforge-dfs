@@ -1,0 +1,167 @@
+{
+  "entities": {
+    "BetSlip": {
+      "title": "Bet Slip",
+      "description": "A user-tracked single bet or multi-leg parlay with payout and settlement status",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the slip owner",
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "description": "Display title of the slip",
+          "maxLength": 160
+        },
+        "betType": {
+          "type": "string",
+          "description": "STRAIGHT or PARLAY",
+          "enum": ["STRAIGHT", "PARLAY"]
+        },
+        "stake": {
+          "type": "number",
+          "description": "Wager amount in USD (1 to 100000)"
+        },
+        "combinedOdds": {
+          "type": "number",
+          "description": "American odds integer (e.g., -110 or 294)"
+        },
+        "potentialPayout": {
+          "type": "number",
+          "description": "Total return including stake if won"
+        },
+        "status": {
+          "type": "string",
+          "description": "Tracking outcome status",
+          "enum": ["PENDING", "WON", "LOST", "PUSH"]
+        },
+        "netProfit": {
+          "type": "number",
+          "description": "Realized profit or loss in USD"
+        },
+        "picks": {
+          "type": "array",
+          "description": "Array of pick objects included in this slip (1 to 12 items)"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO timestamp when created",
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO timestamp when last updated",
+          "maxLength": 64
+        }
+      },
+      "required": ["ownerId", "title", "betType", "stake", "combinedOdds", "potentialPayout", "status", "netProfit", "picks", "createdAt", "updatedAt"]
+    },
+    "SavedLineup": {
+      "title": "Saved DFS Lineup",
+      "description": "A DFS lineup saved by a user for cross-device tracking and CSV export",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the lineup owner",
+          "maxLength": 128
+        },
+        "sport": {
+          "type": "string",
+          "description": "DFS sport code",
+          "enum": ["NFL", "NFL_SD", "NBA", "NHL", "MLB"]
+        },
+        "site": {
+          "type": "string",
+          "description": "DFS platform code",
+          "enum": ["DK", "FD"]
+        },
+        "slateLabel": {
+          "type": "string",
+          "description": "Human-readable slate name",
+          "maxLength": 120
+        },
+        "contestName": {
+          "type": "string",
+          "description": "Contest preset name",
+          "maxLength": 80
+        },
+        "projPoints": {
+          "type": "number",
+          "description": "Projected fantasy points"
+        },
+        "salary": {
+          "type": "number",
+          "description": "Total lineup salary used"
+        },
+        "salaryCap": {
+          "type": "number",
+          "description": "Contest salary cap"
+        },
+        "grade": {
+          "type": "string",
+          "description": "Letter grade (A+, A, B+, B, C, D)",
+          "maxLength": 8
+        },
+        "winPct": {
+          "type": "number",
+          "description": "Simulated top-finish win percentage"
+        },
+        "players": {
+          "type": "array",
+          "description": "Ordered roster slots and players (1 to 12 items)"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO timestamp when saved",
+          "maxLength": 64
+        }
+      },
+      "required": ["ownerId", "sport", "site", "slateLabel", "contestName", "projPoints", "salary", "salaryCap", "grade", "winPct", "players", "createdAt"]
+    },
+    "ProWaitlistEntry": {
+      "title": "Pro Plan Interest",
+      "description": "User-saved Pro tier interest or billing preference",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user",
+          "maxLength": 128
+        },
+        "email": {
+          "type": "string",
+          "description": "Contact email from signed-in account",
+          "maxLength": 160
+        },
+        "planTier": {
+          "type": "string",
+          "description": "Selected plan tier",
+          "enum": ["FREE", "PRO_MONTHLY", "PRO_ANNUAL"]
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO timestamp when saved",
+          "maxLength": 64
+        }
+      },
+      "required": ["ownerId", "email", "planTier", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/bet_slips/{slipId}": {
+      "schema": "BetSlip",
+      "description": "Per-user tracked sports bets and parlays"
+    },
+    "/saved_lineups/{lineupId}": {
+      "schema": "SavedLineup",
+      "description": "Per-user saved DFS lineups"
+    },
+    "/pro_waitlist/{entryId}": {
+      "schema": "ProWaitlistEntry",
+      "description": "Per-user Pro tier preferences and early access signups"
+    }
+  }
+}

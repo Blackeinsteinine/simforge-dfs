@@ -1,0 +1,157 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// 1. Collection bet_slips (ID: auto-generated)
+//    - ownerId: string (required, immutable, <= 128 chars, == request.auth.uid)
+//    - title: string (required, immutable, 1..160 chars)
+//    - betType: string (required, immutable, enum: STRAIGHT | PARLAY)
+//    - stake: number (required, immutable, 1..100000)
+//    - combinedOdds: number (required, immutable, -10000..1000000)
+//    - potentialPayout: number (required, immutable, 0..10000000)
+//    - status: string (required, mutable by owner, enum: PENDING | WON | LOST | PUSH; PENDING on create)
+//    - netProfit: number (required, mutable by owner, -100000..10000000; 0 on create)
+//    - picks: list (required, immutable, 1..12 items)
+//    - createdAt: string (required, immutable, 1..64 chars)
+//    - updatedAt: string (required, mutable by owner, 1..64 chars)
+// 2. Collection saved_lineups (ID: auto-generated)
+//    - ownerId: string (required, immutable, <= 128 chars, == request.auth.uid)
+//    - sport: string (required, enum: NFL | NFL_SD | NBA | NHL | MLB)
+//    - site: string (required, enum: DK | FD)
+//    - slateLabel: string (required, 1..120 chars)
+//    - contestName: string (required, 1..80 chars)
+//    - projPoints: number (required, 0..1000)
+//    - salary: number (required, 0..100000)
+//    - salaryCap: number (required, 10000..100000)
+//    - grade: string (required, enum: A+ | A | B+ | B | C | D | F)
+//    - winPct: number (required, 0..100)
+//    - players: list (required, 1..12 items)
+//    - createdAt: string (required, 1..64 chars)
+// 3. Collection pro_waitlist (ID: auto-generated)
+//    - ownerId: string (required, immutable, <= 128 chars, == request.auth.uid)
+//    - email: string (required, valid email, <= 160 chars)
+//    - planTier: string (required, enum: FREE | PRO_MONTHLY | PRO_ANNUAL)
+//    - createdAt: string (required, 1..64 chars)
+//
+// Access Matrix:
+// - bet_slips: get/list/delete -> owner only (resource.data.ownerId == request.auth.uid);
+//   create -> authenticated owner with ownerId == request.auth.uid, status == PENDING, netProfit == 0;
+//   update -> owner only, restricted to status, netProfit, updatedAt (all other fields immutable).
+// - saved_lineups: get/list/delete -> owner only; create -> authenticated owner; update -> denied (immutable).
+// - pro_waitlist: get/list/delete -> owner only; create -> authenticated owner; update -> denied (immutable).
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidEmail(email) {
+      return email is string
+        && email.size() <= 160
+        && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+[.][a-zA-Z]{2,}$");
+    }
+
+    function isValidBetSlip(data) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'betType', 'stake', 'combinedOdds',
+          'potentialPayout', 'status', 'netProfit', 'picks', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'betType', 'stake', 'combinedOdds',
+          'potentialPayout', 'status', 'netProfit', 'picks', 'createdAt', 'updatedAt'
+        ])
+        && isValidString(data.ownerId, 1, 128)
+        && isValidString(data.title, 1, 160)
+        && data.betType in ['STRAIGHT', 'PARLAY']
+        && data.stake is number && data.stake >= 1 && data.stake <= 100000
+        && data.combinedOdds is number && data.combinedOdds >= -10000 && data.combinedOdds <= 1000000
+        && data.potentialPayout is number && data.potentialPayout >= 0 && data.potentialPayout <= 10000000
+        && data.status in ['PENDING', 'WON', 'LOST', 'PUSH']
+        && data.netProfit is number && data.netProfit >= -100000 && data.netProfit <= 10000000
+        && data.picks is list && data.picks.size() >= 1 && data.picks.size() <= 12
+        && isValidString(data.createdAt, 1, 64)
+        && isValidString(data.updatedAt, 1, 64);
+    }
+
+    function isValidSavedLineup(data) {
+      return data.keys().hasAll([
+          'ownerId', 'sport', 'site', 'slateLabel', 'contestName',
+          'projPoints', 'salary', 'salaryCap', 'grade', 'winPct', 'players', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'sport', 'site', 'slateLabel', 'contestName',
+          'projPoints', 'salary', 'salaryCap', 'grade', 'winPct', 'players', 'createdAt'
+        ])
+        && isValidString(data.ownerId, 1, 128)
+        && data.sport in ['NFL', 'NFL_SD', 'NBA', 'NHL', 'MLB']
+        && data.site in ['DK', 'FD']
+        && isValidString(data.slateLabel, 1, 120)
+        && isValidString(data.contestName, 1, 80)
+        && data.projPoints is number && data.projPoints >= 0 && data.projPoints <= 1000
+        && data.salary is number && data.salary >= 0 && data.salary <= 100000
+        && data.salaryCap is number && data.salaryCap >= 10000 && data.salaryCap <= 100000
+        && data.grade in ['A+', 'A', 'B+', 'B', 'C', 'D', 'F']
+        && data.winPct is number && data.winPct >= 0 && data.winPct <= 100
+        && data.players is list && data.players.size() >= 1 && data.players.size() <= 12
+        && isValidString(data.createdAt, 1, 64);
+    }
+
+    function isValidProWaitlist(data) {
+      return data.keys().hasAll(['ownerId', 'email', 'planTier', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'email', 'planTier', 'createdAt'])
+        && isValidString(data.ownerId, 1, 128)
+        && isValidEmail(data.email)
+        && data.planTier in ['FREE', 'PRO_MONTHLY', 'PRO_ANNUAL']
+        && isValidString(data.createdAt, 1, 64);
+    }
+
+    match /bet_slips/{slipId} {
+      allow get, list: if isDocOwner();
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.status == 'PENDING'
+        && request.resource.data.netProfit == 0
+        && isValidBetSlip(request.resource.data);
+      allow update: if isDocOwner()
+        && areImmutableFieldsUnchanged([
+          'ownerId', 'title', 'betType', 'stake', 'combinedOdds',
+          'potentialPayout', 'picks', 'createdAt'
+        ])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'netProfit', 'updatedAt'
+        ])
+        && isValidBetSlip(request.resource.data);
+      allow delete: if isDocOwner();
+    }
+
+    match /saved_lineups/{lineupId} {
+      allow get, list: if isDocOwner();
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidSavedLineup(request.resource.data);
+      allow update: if false;
+      allow delete: if isDocOwner();
+    }
+
+    match /pro_waitlist/{entryId} {
+      allow get, list: if isDocOwner();
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidProWaitlist(request.resource.data);
+      allow update: if false;
+      allow delete: if isDocOwner();
+    }
+  }
+}
