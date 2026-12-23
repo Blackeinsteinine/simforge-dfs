@@ -1,6 +1,7 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { fetchLiveDfsSlate, type BettingGame } from '../data/games';
 import { getRosterConfig, SLATES } from '../data/slates';
-import { exportLineupsToCSV, parseCustomProjectionsCSV } from '../engine/csv';
+import { exportLineupsToCSV, parseCustomProjectionsCSV, parseSiteSalariesCSV } from '../engine/csv';
 import { CONTEST_PRESETS } from '../engine/math';
 import {
   analyzePortfolio,
@@ -23,20 +24,24 @@ import type {
 interface SimpleDfsBuilderProps {
   sport: Sport;
   site: Site;
+  liveGames: BettingGame[];
+  selectedGameEventId?: string;
+  selectedGameMode: 'FULL' | 'SINGLE';
   isProUnlocked: boolean;
   onChangeSport: (sport: Sport) => void;
   onChangeSite: (site: Site) => void;
+  onSelectGame: (eventId: string | undefined, mode: 'FULL' | 'SINGLE') => void;
   onSaveLineup: (lineup: SimulatedLineup, slateLabel: string, contestName: string) => void;
   onOpenProModal: () => void;
   onNotify: (msg: string) => void;
 }
 
 const SPORT_OPTIONS: Array<{ id: Sport; label: string; sub: string; color: string }> = [
-  { id: 'NFL_SD', label: '🏈 Patriots @ Chiefs', sub: 'MNF Showdown (Dec 21)', color: '#ea580c' },
-  { id: 'NBA', label: '🏀 NBA Main Slate', sub: 'Full 8-Man Roster', color: '#10b981' },
-  { id: 'NHL', label: '🏒 NHL 4-Game Slate', sub: 'Dec 21 Power-Play Stacks', color: '#0284c7' },
-  { id: 'NFL', label: '🏈 NFL Classic', sub: '8-Game Main Slate', color: '#2563eb' },
-  { id: 'MLB', label: '⚾ MLB Main Slate', sub: 'Coors Field Stacks', color: '#7c3aed' },
+  { id: 'NBA', label: '🏀 Tonight\'s NBA', sub: 'Live Daily Games & Rosters', color: '#10b981' },
+  { id: 'NHL', label: '🏒 Tonight\'s NHL', sub: 'Live Daily Games & Lines', color: '#0284c7' },
+  { id: 'NFL_SD', label: '🏈 NFL Single-Game', sub: 'Primetime Showdown (CPT)', color: '#ea580c' },
+  { id: 'NFL', label: '🏈 NFL Full Week', sub: 'Classic Main Slate', color: '#2563eb' },
+  { id: 'MLB', label: '⚾ MLB Classic', sub: 'Sample / CSV Slate', color: '#7c3aed' },
 ];
 
 const CONTEST_OPTIONS: Array<{
@@ -64,9 +69,13 @@ function computeGrade(lu: SimulatedLineup): { grade: string; bg: string } {
 export const SimpleDfsBuilder: React.FC<SimpleDfsBuilderProps> = ({
   sport,
   site,
+  liveGames,
+  selectedGameEventId,
+  selectedGameMode,
   isProUnlocked,
   onChangeSport,
   onChangeSite,
+  onSelectGame,
   onSaveLineup,
   onOpenProModal,
   onNotify,
@@ -75,7 +84,10 @@ export const SimpleDfsBuilder: React.FC<SimpleDfsBuilderProps> = ({
   const [targetLineups, setTargetLineups] = useState<number>(5);
   const [playerRules, setPlayerRules] = useState<Record<string, PlayerRule>>({});
   const [playerSearch, setPlayerSearch] = useState('');
-  const [customSlateOverrides, setCustomSlateOverrides] = useState<Partial<Record<Sport, SlateData>>>({});
+  const [uploadedSlate, setUploadedSlate] = useState<SlateData | null>(null);
+  const [liveSlate, setLiveSlate] = useState<SlateData | null>(null);
+  const [loadingRoster, setLoadingRoster] = useState<boolean>(false);
+  const [rosterError, setRosterError] = useState<string | null>(null);
   const [buildSeed, setBuildSeed] = useState<number>(2026);
   const [showPlayers, setShowPlayers] = useState<boolean>(false);
   const [chartLineup, setChartLineup] = useState<SimulatedLineup | null>(null);
@@ -83,7 +95,57 @@ export const SimpleDfsBuilder: React.FC<SimpleDfsBuilderProps> = ({
   const [lastSwapMsg, setLastSwapMsg] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const slate: SlateData = customSlateOverrides[sport] || SLATES[sport];
+  const baseSport = sport === 'NFL_SD' ? 'NFL' : sport;
+
+  const availableLiveGamesForSport = useMemo(
+    () => liveGames.filter((g) => g.sport === baseSport),
+    [liveGames, baseSport]
+  );
+
+  // Auto-load LIVE roster for tonight's slate OR the exact game picked by the user!
+  const loadLiveRoster = async (
+    targetSport: Sport,
+    eventId: string | undefined,
+    mode: 'FULL' | 'SINGLE',
+    announce = false
+  ) => {
+    if (targetSport === 'MLB') {
+      setLiveSlate(null);
+      setRosterError(null);
+      return;
+    }
+    setLoadingRoster(true);
+    setRosterError(null);
+    const res = await fetchLiveDfsSlate({
+      sport: targetSport,
+      eventId,
+      mode: targetSport === 'NFL_SD' ? 'SINGLE' : mode,
+    });
+    setLoadingRoster(false);
+    if (res.ok && res.slate && res.slate.players.length >= 6) {
+      setUploadedSlate(null);
+      setLiveSlate(res.slate);
+      setPlayerRules({});
+      setLastSwapMsg(null);
+      if (announce) {
+        onNotify(`🟢 Loaded live roster: ${res.slate.label} (${res.slate.players.length} players)!`);
+      }
+    } else {
+      setLiveSlate(null);
+      if (res.message && res.message !== 'Static host') {
+        setRosterError(res.message);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (uploadedSlate) return;
+    void loadLiveRoster(sport, selectedGameEventId, selectedGameMode, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sport, selectedGameEventId, selectedGameMode]);
+
+  const slate: SlateData = uploadedSlate || liveSlate || SLATES[sport];
+  const effectiveSport: Sport = slate.sport;
   const contest = CONTEST_PRESETS[contestPreset];
   const effectiveLineupCount = isProUnlocked ? targetLineups : Math.min(targetLineups, 3);
 
@@ -93,16 +155,16 @@ export const SimpleDfsBuilder: React.FC<SimpleDfsBuilderProps> = ({
       correlationWeight: contestPreset === 'CASH_DU' ? 3 : 8,
       simDiversity: contestPreset === 'MILLY' ? 8 : 5,
       ownershipFade: contestPreset === 'CASH_DU' ? 1 : 6,
-      minSalaryPct: 94,
-      maxEstDupes: contestPreset === 'MILLY' ? 12 : 25,
-      minUniques: sport === 'NFL_SD' ? 1 : 2,
+      minSalaryPct: 92,
+      maxEstDupes: contestPreset === 'MILLY' ? 15 : 30,
+      minUniques: effectiveSport === 'NFL_SD' ? 1 : 2,
       targetLineups: effectiveLineupCount,
       poolSize: Math.max(45, effectiveLineupCount * 4),
       stackRule: 'AUTO',
       portfolioMode: 'JOINT_PORTFOLIO',
       dupeSensitivity: contestPreset === 'CASH_DU' ? 10 : 75,
     }),
-    [contestPreset, effectiveLineupCount, sport]
+    [contestPreset, effectiveLineupCount, effectiveSport]
   );
 
   const simRun = useMemo(() => {
@@ -155,6 +217,22 @@ export const SimpleDfsBuilder: React.FC<SimpleDfsBuilderProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     const text = await file.text();
+
+    // First try full official DraftKings / FanDuel Salaries CSV (builds ANY game/slate automatically!)
+    const fullParsed = parseSiteSalariesCSV(text, effectiveSport);
+    if (fullParsed) {
+      setUploadedSlate(fullParsed.slate);
+      onChangeSite(fullParsed.detectedSite);
+      setPlayerRules({});
+      setBuildSeed((s) => s + 11);
+      onNotify(
+        `✅ Loaded ${fullParsed.playerCount} players from your ${fullParsed.detectedSite} CSV (${fullParsed.slate.label})!`
+      );
+      e.target.value = '';
+      return;
+    }
+
+    // Otherwise fall back to custom projections CSV matching current slate
     const parsed = parseCustomProjectionsCSV(text, slate.players);
     if (parsed.matched > 0) {
       const updatedPlayers: Player[] = slate.players.map((p) => {
@@ -167,13 +245,12 @@ export const SimpleDfsBuilder: React.FC<SimpleDfsBuilderProps> = ({
             }
           : p;
       });
-      setCustomSlateOverrides((prev) => ({
-        ...prev,
-        [sport]: { ...slate, players: updatedPlayers },
-      }));
-      onNotify(`✅ Uploaded custom projections for ${parsed.matched} players!`);
+      setUploadedSlate({ ...slate, players: updatedPlayers });
+      onNotify(`✅ Updated custom projections for ${parsed.matched} players!`);
     } else {
-      onNotify('⚠️ Could not match player names in that CSV. Make sure it has Name and Projection columns.');
+      onNotify(
+        '⚠️ Could not read that CSV. Upload an official DraftKings DKSalaries.csv, FanDuel CSV, or Name,Projection file.'
+      );
     }
     e.target.value = '';
   };
@@ -185,7 +262,7 @@ export const SimpleDfsBuilder: React.FC<SimpleDfsBuilderProps> = ({
     }
     const shock = slate.newsShocks[0];
     if (!shock || selectedLineups.length === 0) {
-      onNotify('No breaking injury alert on this slate right now.');
+      onNotify('All active players on this live roster are already healthy — no late-swap injury shock right now!');
       return;
     }
     const { updatedSlate, swapResult } = runStructurePreservingLateSwap(
@@ -198,7 +275,7 @@ export const SimpleDfsBuilder: React.FC<SimpleDfsBuilderProps> = ({
       contest,
       simSettings
     );
-    setCustomSlateOverrides((prev) => ({ ...prev, [sport]: updatedSlate }));
+    setUploadedSlate(updatedSlate);
     setLastSwapMsg(
       `🔄 Late Swap Applied (${shock.title}): Updated ${swapResult.swappedLineups} lineups & boosted avg ROI by ${
         swapResult.roiDelta >= 0 ? '+' : ''
@@ -213,12 +290,12 @@ export const SimpleDfsBuilder: React.FC<SimpleDfsBuilderProps> = ({
       return;
     }
     if (selectedLineups.length === 0) return;
-    const csv = exportLineupsToCSV(selectedLineups, sport, site);
+    const csv = exportLineupsToCSV(selectedLineups, effectiveSport, site);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `SimForge_${sport}_${site}_${selectedLineups.length}lineups.csv`;
+    a.download = `SimForge_${effectiveSport}_${site}_${selectedLineups.length}lineups.csv`;
     a.click();
     URL.revokeObjectURL(url);
     onNotify(`⬇️ Downloaded ${selectedLineups.length} ${site} lineups CSV!`);
@@ -237,11 +314,11 @@ export const SimpleDfsBuilder: React.FC<SimpleDfsBuilderProps> = ({
       .sort((a, b) => (site === 'DK' ? b.salaryDK - a.salaryDK : b.salaryFD - a.salaryFD));
   }, [slate.players, playerSearch, site]);
 
-  const rosterCfg = getRosterConfig(sport, site);
+  const rosterCfg = getRosterConfig(effectiveSport, site);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      {/* STEP 1: PICK SPORT & SITE */}
+      {/* STEP 1: PICK TONIGHT'S SPORT & SPECIFIC GAME */}
       <section className="card-bright" style={{ padding: 18 }}>
         <div
           style={{
@@ -267,7 +344,7 @@ export const SimpleDfsBuilder: React.FC<SimpleDfsBuilderProps> = ({
               STEP 1 OF 3
             </span>
             <h2 style={{ margin: '6px 0 0', fontSize: 19, fontWeight: 900, color: '#0f172a' }}>
-              Pick Your Sport &amp; DFS Site
+              Pick Tonight&apos;s Sport &amp; Game
             </h2>
           </div>
 
@@ -323,13 +400,20 @@ export const SimpleDfsBuilder: React.FC<SimpleDfsBuilderProps> = ({
                 fontSize: 12,
               }}
             >
-              📁 Upload Custom CSV
+              📁 Upload DK / FD CSV
             </button>
           </div>
         </div>
 
         {/* Bright Sport Buttons */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 10 }}>
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(165px, 1fr))',
+            gap: 10,
+            marginBottom: 14,
+          }}
+        >
           {SPORT_OPTIONS.map((opt) => {
             const active = sport === opt.id;
             return (
@@ -337,14 +421,14 @@ export const SimpleDfsBuilder: React.FC<SimpleDfsBuilderProps> = ({
                 key={opt.id}
                 type="button"
                 onClick={() => {
+                  setUploadedSlate(null);
                   onChangeSport(opt.id);
-                  setPlayerRules({});
-                  setLastSwapMsg(null);
+                  onSelectGame(undefined, opt.id === 'NFL_SD' ? 'SINGLE' : 'FULL');
                 }}
                 className="btn-pop"
                 style={{
                   textAlign: 'left',
-                  padding: '12px 14px',
+                  padding: '11px 13px',
                   borderRadius: 14,
                   border: active ? `2.5px solid ${opt.color}` : '2px solid #e2e8f0',
                   background: active ? opt.color : '#ffffff',
@@ -367,8 +451,179 @@ export const SimpleDfsBuilder: React.FC<SimpleDfsBuilderProps> = ({
           })}
         </div>
 
+        {/* LIVE GAME PICKER (Full Slate vs Any Specific Game Tonight!) */}
+        {availableLiveGamesForSport.length > 0 && (
+          <div
+            style={{
+              background: '#f8fafc',
+              border: '2px solid #cbd5e1',
+              borderRadius: 16,
+              padding: 13,
+              marginBottom: 12,
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                marginBottom: 10,
+              }}
+            >
+              <div style={{ fontSize: 13, fontWeight: 900, color: '#0f172a' }}>
+                🎯 Which {baseSport} game do you want to build for?
+              </div>
+              <button
+                type="button"
+                disabled={loadingRoster}
+                onClick={() => {
+                  setUploadedSlate(null);
+                  void loadLiveRoster(sport, selectedGameEventId, selectedGameMode, true);
+                }}
+                className="btn-pop"
+                style={{
+                  padding: '6px 11px',
+                  borderRadius: 9,
+                  border: '1.5px solid #bfdbfe',
+                  background: '#eff6ff',
+                  color: '#1d4ed8',
+                  fontWeight: 800,
+                  fontSize: 11,
+                }}
+              >
+                {loadingRoster ? '⏳ Loading Roster...' : '🔄 Reload Live Roster'}
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
+              {sport !== 'NFL_SD' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUploadedSlate(null);
+                    onSelectGame(undefined, 'FULL');
+                  }}
+                  className="btn-pop"
+                  style={{
+                    padding: '8px 13px',
+                    borderRadius: 11,
+                    border:
+                      selectedGameMode === 'FULL' && !selectedGameEventId
+                        ? '2px solid #1d4ed8'
+                        : '1.5px solid #cbd5e1',
+                    background:
+                      selectedGameMode === 'FULL' && !selectedGameEventId ? '#2563eb' : '#ffffff',
+                    color:
+                      selectedGameMode === 'FULL' && !selectedGameEventId ? '#ffffff' : '#0f172a',
+                    fontWeight: 900,
+                    fontSize: 12,
+                  }}
+                >
+                  🌐 All {baseSport} Games (Full Slate)
+                </button>
+              )}
+
+              {availableLiveGamesForSport.slice(0, 15).map((g) => {
+                const isSelected =
+                  selectedGameEventId === g.eventId ||
+                  (!selectedGameEventId &&
+                    sport === 'NFL_SD' &&
+                    availableLiveGamesForSport[0]?.eventId === g.eventId);
+                return (
+                  <button
+                    key={g.id}
+                    type="button"
+                    onClick={() => {
+                      setUploadedSlate(null);
+                      onSelectGame(g.eventId, 'SINGLE');
+                    }}
+                    className="btn-pop"
+                    style={{
+                      padding: '8px 12px',
+                      borderRadius: 11,
+                      border: isSelected ? '2px solid #ea580c' : '1.5px solid #cbd5e1',
+                      background: isSelected ? '#f97316' : '#ffffff',
+                      color: isSelected ? '#ffffff' : '#1e293b',
+                      fontWeight: 800,
+                      fontSize: 12,
+                    }}
+                  >
+                    {g.awayAbbr} @ {g.homeAbbr}{' '}
+                    <span style={{ opacity: isSelected ? 0.9 : 0.65, fontSize: 11 }}>
+                      ({g.isToday ? g.time : g.dateLabel || g.time})
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Active Loaded Slate Status Pill */}
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            padding: '10px 13px',
+            borderRadius: 12,
+            background: loadingRoster ? '#eff6ff' : '#ecfdf5',
+            border: loadingRoster ? '2px solid #93c5fd' : '2px solid #a7f3d0',
+            marginBottom: 10,
+          }}
+        >
+          <div style={{ fontSize: 13, fontWeight: 800, color: loadingRoster ? '#1e40af' : '#065f46' }}>
+            {loadingRoster
+              ? '⏳ Fetching tonight\'s live active roster & depth charts...'
+              : uploadedSlate
+                ? `📁 Loaded Custom CSV: ${slate.label} (${slate.players.length} players)`
+                : liveSlate
+                  ? `🟢 Live Active Roster Loaded: ${slate.label} (${slate.players.length} players • ${slate.subtitle})`
+                  : `📋 Loaded Slate: ${slate.label} (${slate.players.length} players)`}
+          </div>
+          {uploadedSlate && (
+            <button
+              type="button"
+              onClick={() => setUploadedSlate(null)}
+              className="btn-pop"
+              style={{
+                padding: '5px 10px',
+                borderRadius: 8,
+                border: 'none',
+                background: '#0f172a',
+                color: '#ffffff',
+                fontWeight: 800,
+                fontSize: 11,
+              }}
+            >
+              Back to Live Roster
+            </button>
+          )}
+        </div>
+
+        {rosterError && (
+          <div
+            style={{
+              marginBottom: 10,
+              padding: '9px 12px',
+              borderRadius: 11,
+              background: '#fef3c7',
+              border: '1.5px solid #f59e0b',
+              color: '#92400e',
+              fontSize: 12,
+              fontWeight: 800,
+            }}
+          >
+            ⚠️ {rosterError} — You can also upload any DraftKings or FanDuel CSV directly using 📁 Upload DK / FD CSV!
+          </div>
+        )}
+
         {/* Optional Pick Favorite / Skip Players Drawer */}
-        <div style={{ marginTop: 12 }}>
+        <div>
           <button
             type="button"
             onClick={() => setShowPlayers((v) => !v)}
@@ -384,7 +639,7 @@ export const SimpleDfsBuilder: React.FC<SimpleDfsBuilderProps> = ({
             }}
           >
             {showPlayers
-              ? '▲ Hide Player Picker'
+              ? '▲ Hide Player Pool'
               : `⭐ Optional: Lock Must-Have or Skip Players (${slate.players.length} players)`}
           </button>
 
@@ -612,7 +867,7 @@ export const SimpleDfsBuilder: React.FC<SimpleDfsBuilderProps> = ({
               type="button"
               onClick={() => {
                 setBuildSeed((s) => s + 17);
-                onNotify(`🚀 Re-simulated 1,500 games & built ${effectiveLineupCount} fresh ${sport} lineups!`);
+                onNotify(`🚀 Re-simulated 1,500 games & built ${effectiveLineupCount} fresh lineups!`);
               }}
               className="btn-pop"
               style={{

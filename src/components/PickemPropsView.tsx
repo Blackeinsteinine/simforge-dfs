@@ -1,9 +1,9 @@
-import React, { useMemo, useState } from 'react';
-import { decimalToAmerican, type BettingSport } from '../data/games';
+import React, { useEffect, useMemo, useState } from 'react';
+import { decimalToAmerican, type BettingGame, type BettingSport } from '../data/games';
 import {
   autoBuildBestPickemEntry,
+  buildLivePickemProps,
   evaluatePickemSlip,
-  PICKEM_PROPS_DEC21,
   pickemLegsToBetSlipPicks,
   PLATFORM_META,
   SLIP_STRUCTURES,
@@ -14,6 +14,7 @@ import {
 import type { ShareCardPayload } from '../utils/shareCard';
 
 interface PickemPropsViewProps {
+  liveGames: BettingGame[];
   stake: number;
   onChangeStake: (stake: number) => void;
   onSaveEntryToTracker: (input: {
@@ -30,12 +31,14 @@ interface PickemPropsViewProps {
 type SportTab = 'ALL' | BettingSport;
 
 export const PickemPropsView: React.FC<PickemPropsViewProps> = ({
+  liveGames,
   stake,
   onChangeStake,
   onSaveEntryToTracker,
   onShareEntry,
   onNotify,
 }) => {
+  const activePropsPool = useMemo(() => buildLivePickemProps(liveGames), [liveGames]);
   const [platform, setPlatform] = useState<PickemPlatform>('PRIZEPICKS');
   const [sportTab, setSportTab] = useState<SportTab>('ALL');
   const [search, setSearch] = useState('');
@@ -53,8 +56,14 @@ export const PickemPropsView: React.FC<PickemPropsViewProps> = ({
   );
 
   const [selectedLegs, setSelectedLegs] = useState<SelectedPickemLeg[]>(() =>
-    autoBuildBestPickemEntry(PICKEM_PROPS_DEC21, 'PRIZEPICKS', SLIP_STRUCTURES.find((s) => s.id === 'pp_5_flex')!)
+    autoBuildBestPickemEntry(activePropsPool, 'PRIZEPICKS', SLIP_STRUCTURES.find((s) => s.id === 'pp_5_flex')!)
   );
+
+  // Refresh default auto-built legs when live games finish loading
+  useEffect(() => {
+    setSelectedLegs(autoBuildBestPickemEntry(activePropsPool, platform, structure));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activePropsPool]);
 
   const handleSwitchPlatform = (nextPlatform: PickemPlatform) => {
     setPlatform(nextPlatform);
@@ -65,7 +74,7 @@ export const PickemPropsView: React.FC<PickemPropsViewProps> = ({
           ? SLIP_STRUCTURES.find((s) => s.id === 'ud_3_std')!
           : SLIP_STRUCTURES.find((s) => s.id === 'db_6_all')!;
     setStructureId(defaultStruct.id);
-    setSelectedLegs(autoBuildBestPickemEntry(PICKEM_PROPS_DEC21, nextPlatform, defaultStruct));
+    setSelectedLegs(autoBuildBestPickemEntry(activePropsPool, nextPlatform, defaultStruct));
     onNotify(`${PLATFORM_META[nextPlatform].emoji} Switched to ${PLATFORM_META[nextPlatform].name} (${defaultStruct.name})!`);
   };
 
@@ -81,9 +90,9 @@ export const PickemPropsView: React.FC<PickemPropsViewProps> = ({
   const handleAutoBuild = () => {
     const pool =
       sportTab === 'ALL'
-        ? PICKEM_PROPS_DEC21
-        : PICKEM_PROPS_DEC21.filter((p) => p.sport === sportTab);
-    const source = pool.length >= structure.legs ? pool : PICKEM_PROPS_DEC21;
+        ? activePropsPool
+        : activePropsPool.filter((p) => p.sport === sportTab);
+    const source = pool.length >= structure.legs ? pool : activePropsPool;
     const built = autoBuildBestPickemEntry(source, platform, structure);
     setSelectedLegs(built);
     onNotify(`🚀 Auto-built top +EV ${PLATFORM_META[platform].name} ${structure.name}!`);
@@ -97,10 +106,8 @@ export const PickemPropsView: React.FC<PickemPropsViewProps> = ({
       const idx = prev.findIndex((l) => l.prop.id === prop.id);
       if (idx >= 0) {
         if (prev[idx].side === side) {
-          // Clicking same side removes it
           return prev.filter((l) => l.prop.id !== prop.id);
         }
-        // Flip MORE <-> LESS
         const copy = [...prev];
         copy[idx] = { prop, side, line, winProbPct };
         return copy;
@@ -115,7 +122,7 @@ export const PickemPropsView: React.FC<PickemPropsViewProps> = ({
 
   const filteredProps = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return PICKEM_PROPS_DEC21.filter((p) => {
+    return activePropsPool.filter((p) => {
       if (sportTab !== 'ALL' && p.sport !== sportTab) return false;
       if (
         q &&
@@ -578,21 +585,21 @@ export const PickemPropsView: React.FC<PickemPropsViewProps> = ({
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
             {(
               [
-                { id: 'ALL', label: `🔥 All Props (${PICKEM_PROPS_DEC21.length})`, bg: '#2563eb' },
-                {
-                  id: 'NFL',
-                  label: `🏈 NFL MNF (${PICKEM_PROPS_DEC21.filter((p) => p.sport === 'NFL').length})`,
-                  bg: '#ea580c',
-                },
+                { id: 'ALL', label: `🔥 All Props (${activePropsPool.length})`, bg: '#2563eb' },
                 {
                   id: 'NBA',
-                  label: `🏀 NBA (${PICKEM_PROPS_DEC21.filter((p) => p.sport === 'NBA').length})`,
+                  label: `🏀 NBA (${activePropsPool.filter((p) => p.sport === 'NBA').length})`,
                   bg: '#10b981',
                 },
                 {
                   id: 'NHL',
-                  label: `🏒 NHL (${PICKEM_PROPS_DEC21.filter((p) => p.sport === 'NHL').length})`,
+                  label: `🏒 NHL (${activePropsPool.filter((p) => p.sport === 'NHL').length})`,
                   bg: '#0284c7',
+                },
+                {
+                  id: 'NFL',
+                  label: `🏈 NFL (${activePropsPool.filter((p) => p.sport === 'NFL').length})`,
+                  bg: '#ea580c',
                 },
               ] as Array<{ id: SportTab; label: string; bg: string }>
             ).map((t) => {

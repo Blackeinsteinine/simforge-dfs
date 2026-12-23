@@ -6,7 +6,6 @@ import {
   type BettingGame,
   type BettingSport,
 } from '../data/games';
-import type { Sport } from '../types/dfs';
 
 interface GamesExplorerProps {
   games: BettingGame[];
@@ -17,17 +16,18 @@ interface GamesExplorerProps {
   onRefreshLive: () => void;
   onChangeStake: (stake: number) => void;
   onTogglePick: (pick: BetSlipPick) => void;
-  onOpenDfsForSport: (sport: Sport) => void;
+  onOpenDfsForGame: (game: BettingGame) => void;
   onOpenSlipModal: () => void;
 }
 
-type SportFilter = 'ALL' | BettingSport | 'VALUE';
+type SportFilter = 'ALL' | 'TONIGHT' | BettingSport | 'VALUE';
 type SortMode = 'BEST' | 'TIME' | 'TOTAL';
 
 const SPORT_BADGE: Record<BettingSport, { bg: string; emoji: string }> = {
   NFL: { bg: '#ea580c', emoji: '🏈' },
   NBA: { bg: '#10b981', emoji: '🏀' },
   NHL: { bg: '#0284c7', emoji: '🏒' },
+  NCAAF: { bg: '#d97706', emoji: '🏟️' },
   NCAAB: { bg: '#7c3aed', emoji: '🎓' },
 };
 
@@ -40,7 +40,7 @@ export const GamesExplorer: React.FC<GamesExplorerProps> = ({
   onRefreshLive,
   onChangeStake,
   onTogglePick,
-  onOpenDfsForSport,
+  onOpenDfsForGame,
   onOpenSlipModal,
 }) => {
   const [sportFilter, setSportFilter] = useState<SportFilter>('ALL');
@@ -51,9 +51,10 @@ export const GamesExplorer: React.FC<GamesExplorerProps> = ({
   const slipIds = useMemo(() => new Set(slipPicks.map((p) => p.id)), [slipPicks]);
 
   const counts = useMemo(() => {
-    const c = { ALL: games.length, NFL: 0, NBA: 0, NHL: 0, NCAAB: 0, VALUE: 0 };
+    const c = { ALL: games.length, TONIGHT: 0, NFL: 0, NBA: 0, NHL: 0, NCAAF: 0, NCAAB: 0, VALUE: 0 };
     for (const g of games) {
       c[g.sport] = (c[g.sport] || 0) + 1;
+      if (g.isToday) c.TONIGHT++;
       if (g.bestBet.isBestValue) c.VALUE++;
     }
     return c;
@@ -62,8 +63,16 @@ export const GamesExplorer: React.FC<GamesExplorerProps> = ({
   const filteredGames = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = games.filter((g) => {
+      if (sportFilter === 'TONIGHT' && !g.isToday) return false;
       if (sportFilter === 'VALUE' && !g.bestBet.isBestValue) return false;
-      if (sportFilter !== 'ALL' && sportFilter !== 'VALUE' && g.sport !== sportFilter) return false;
+      if (
+        sportFilter !== 'ALL' &&
+        sportFilter !== 'TONIGHT' &&
+        sportFilter !== 'VALUE' &&
+        g.sport !== sportFilter
+      ) {
+        return false;
+      }
       if (
         q &&
         !`${g.matchup} ${g.away} ${g.home} ${g.awayAbbr} ${g.homeAbbr} ${g.bestBet.label}`
@@ -78,9 +87,16 @@ export const GamesExplorer: React.FC<GamesExplorerProps> = ({
     return [...list].sort((a, b) => {
       if (sortMode === 'TIME') return a.startHour - b.startHour;
       if (sortMode === 'TOTAL') return b.total - a.total;
+      if (Boolean(a.isToday) !== Boolean(b.isToday)) return a.isToday ? -1 : 1;
       return b.bestBet.valueScore - a.bestBet.valueScore;
     });
   }, [games, sportFilter, sortMode, search]);
+
+  const todayLabel = new Date().toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  });
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -98,11 +114,11 @@ export const GamesExplorer: React.FC<GamesExplorerProps> = ({
         >
           <div>
             <h2 style={{ margin: 0, fontSize: 20, fontWeight: 900, color: '#0f172a' }}>
-              🔍 Today&apos;s Games to Bet On
+              🔍 Today&apos;s Live Games — {todayLabel}
             </h2>
             <p style={{ margin: '4px 0 0', fontSize: 13, color: '#475569', fontWeight: 600 }}>
-              Pick a sport below, tap any game for player props &amp; instant payouts, or tap{' '}
-              <strong style={{ color: '#b45309' }}>⭐ Add Pick</strong> to build a slip or parlay.
+              Tap <strong style={{ color: '#047857' }}>⚡ Build Lineup</strong> on ANY game below to load that exact
+              game&apos;s live roster, or tap <strong style={{ color: '#b45309' }}>⭐ Add Pick</strong> for your slip.
             </p>
           </div>
 
@@ -151,14 +167,20 @@ export const GamesExplorer: React.FC<GamesExplorerProps> = ({
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
           {(
             [
-              { id: 'ALL', label: `🔥 All Games (${counts.ALL})`, activeBg: '#2563eb' },
-              { id: 'NFL', label: `🏈 NFL (${counts.NFL})`, activeBg: '#ea580c' },
+              { id: 'ALL', label: `🔥 All Live (${counts.ALL})`, activeBg: '#2563eb' },
+              ...(counts.TONIGHT > 0
+                ? [{ id: 'TONIGHT' as const, label: `🌙 Tonight Only (${counts.TONIGHT})`, activeBg: '#0f172a' }]
+                : []),
               { id: 'NBA', label: `🏀 NBA (${counts.NBA})`, activeBg: '#10b981' },
               { id: 'NHL', label: `🏒 NHL (${counts.NHL})`, activeBg: '#0284c7' },
+              { id: 'NFL', label: `🏈 NFL (${counts.NFL})`, activeBg: '#ea580c' },
+              ...(counts.NCAAF > 0
+                ? [{ id: 'NCAAF' as const, label: `🏟️ Bowl Games (${counts.NCAAF})`, activeBg: '#d97706' }]
+                : []),
               ...(counts.NCAAB > 0
                 ? [{ id: 'NCAAB' as const, label: `🎓 College (${counts.NCAAB})`, activeBg: '#7c3aed' }]
                 : []),
-              { id: 'VALUE', label: `⭐ Best Value Only (${counts.VALUE})`, activeBg: '#eab308' },
+              { id: 'VALUE', label: `⭐ Best Value (${counts.VALUE})`, activeBg: '#eab308' },
             ] as Array<{ id: SportFilter; label: string; activeBg: string }>
           ).map((f) => {
             const active = sportFilter === f.id;
@@ -169,7 +191,7 @@ export const GamesExplorer: React.FC<GamesExplorerProps> = ({
                 onClick={() => setSportFilter(f.id)}
                 className="btn-pop"
                 style={{
-                  padding: '9px 15px',
+                  padding: '9px 14px',
                   borderRadius: 14,
                   border: active ? '2px solid transparent' : '2px solid #cbd5e1',
                   background: active ? f.activeBg : '#ffffff',
@@ -229,9 +251,9 @@ export const GamesExplorer: React.FC<GamesExplorerProps> = ({
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search team (e.g. Chiefs, Knicks)..."
+            placeholder="Search team (e.g. Lakers, Texans, Rockets)..."
             style={{
-              width: 265,
+              width: 280,
               maxWidth: '100%',
               padding: '8px 13px',
               borderRadius: 12,
@@ -267,7 +289,7 @@ export const GamesExplorer: React.FC<GamesExplorerProps> = ({
               fontWeight: 800,
             }}
           >
-            Show All Games
+            Show All Live Games
           </button>
         </div>
       ) : (
@@ -279,7 +301,7 @@ export const GamesExplorer: React.FC<GamesExplorerProps> = ({
           }}
         >
           {filteredGames.map((game) => {
-            const badge = SPORT_BADGE[game.sport];
+            const badge = SPORT_BADGE[game.sport] || SPORT_BADGE.NBA;
             const bestPickId = `best_${game.id}`;
             const inSlip = slipIds.has(bestPickId);
             const payout = calcSinglePayout(stake, game.bestBet.odds);
@@ -307,18 +329,34 @@ export const GamesExplorer: React.FC<GamesExplorerProps> = ({
                       marginBottom: 8,
                     }}
                   >
-                    <span
-                      style={{
-                        background: badge.bg,
-                        color: '#ffffff',
-                        padding: '4px 11px',
-                        borderRadius: 999,
-                        fontSize: 11,
-                        fontWeight: 900,
-                      }}
-                    >
-                      {badge.emoji} {game.sport}
-                    </span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <span
+                        style={{
+                          background: badge.bg,
+                          color: '#ffffff',
+                          padding: '4px 10px',
+                          borderRadius: 999,
+                          fontSize: 11,
+                          fontWeight: 900,
+                        }}
+                      >
+                        {badge.emoji} {game.sport}
+                      </span>
+                      {game.isToday && (
+                        <span
+                          style={{
+                            background: '#dcfce7',
+                            color: '#15803d',
+                            padding: '3px 8px',
+                            borderRadius: 999,
+                            fontSize: 10,
+                            fontWeight: 900,
+                          }}
+                        >
+                          TONIGHT
+                        </span>
+                      )}
+                    </div>
                     <span
                       style={{
                         fontSize: 12,
@@ -327,7 +365,7 @@ export const GamesExplorer: React.FC<GamesExplorerProps> = ({
                       }}
                     >
                       {game.isLive ? '🔴 LIVE • ' : '⏰ '}
-                      {game.time} • {game.tv}
+                      {game.time}
                     </span>
                   </div>
 
@@ -370,7 +408,7 @@ export const GamesExplorer: React.FC<GamesExplorerProps> = ({
                     }}
                   >
                     <div className="pill-inset" style={{ padding: '8px 6px', textAlign: 'center' }}>
-                      <div style={{ fontSize: 10, fontWeight: 700, color: '#64748b' }}>Spread</div>
+                      <div style={{ fontSize: 10, fontWeight: 700, color: '#64748b' }}>Spread / Line</div>
                       <div style={{ fontSize: 12, fontWeight: 900, color: '#0f172a', marginTop: 2 }}>
                         {game.spread}
                       </div>
@@ -443,7 +481,7 @@ export const GamesExplorer: React.FC<GamesExplorerProps> = ({
                     className="btn-pop"
                     style={{
                       flex: 1,
-                      minWidth: 110,
+                      minWidth: 100,
                       padding: '10px 10px',
                       borderRadius: 12,
                       border: 'none',
@@ -470,7 +508,7 @@ export const GamesExplorer: React.FC<GamesExplorerProps> = ({
                     className="btn-pop"
                     style={{
                       flex: 1,
-                      minWidth: 100,
+                      minWidth: 96,
                       padding: '10px 10px',
                       borderRadius: 12,
                       border: 'none',
@@ -482,22 +520,24 @@ export const GamesExplorer: React.FC<GamesExplorerProps> = ({
                   >
                     {inSlip ? '✓ In Slip' : '⭐ Add Pick'}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => onOpenDfsForSport(game.dfsSlate)}
-                    className="btn-pop"
-                    style={{
-                      padding: '10px 12px',
-                      borderRadius: 12,
-                      border: '2px solid #a7f3d0',
-                      background: '#ffffff',
-                      color: '#047857',
-                      fontWeight: 800,
-                      fontSize: 12,
-                    }}
-                  >
-                    ⚡ DFS Lineups
-                  </button>
+                  {(game.sport === 'NBA' || game.sport === 'NHL' || game.sport === 'NFL') && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenDfsForGame(game)}
+                      className="btn-pop"
+                      style={{
+                        padding: '10px 12px',
+                        borderRadius: 12,
+                        border: 'none',
+                        background: '#10b981',
+                        color: '#ffffff',
+                        fontWeight: 900,
+                        fontSize: 12,
+                      }}
+                    >
+                      ⚡ Build Lineup
+                    </button>
+                  )}
                 </div>
               </article>
             );

@@ -8,7 +8,7 @@ import { SimpleDfsBuilder } from './components/SimpleDfsBuilder';
 import {
   calcParlayPayout,
   calcSinglePayout,
-  FEATURED_DEC21_GAMES,
+  FALLBACK_GAMES,
   loadTodayGames,
   type BetSlipPick,
   type BettingGame,
@@ -46,13 +46,15 @@ export default function App() {
   const [authBanner, setAuthBanner] = useState<{ msg: string; showExternalLink: boolean } | null>(null);
 
   // Live Games state
-  const [games, setGames] = useState<BettingGame[]>(FEATURED_DEC21_GAMES);
+  const [games, setGames] = useState<BettingGame[]>(FALLBACK_GAMES);
   const [liveCount, setLiveCount] = useState<number>(0);
   const [loadingLive, setLoadingLive] = useState<boolean>(false);
 
   // DFS state
-  const [dfsSport, setDfsSport] = useState<Sport>('NFL_SD');
+  const [dfsSport, setDfsSport] = useState<Sport>('NBA');
   const [dfsSite, setDfsSite] = useState<Site>('DK');
+  const [selectedDfsEventId, setSelectedDfsEventId] = useState<string | undefined>(undefined);
+  const [selectedDfsMode, setSelectedDfsMode] = useState<'FULL' | 'SINGLE'>('FULL');
 
   // Active Bet Slip state
   const [slipPicks, setSlipPicks] = useState<BetSlipPick[]>([]);
@@ -539,10 +541,14 @@ export default function App() {
             onRefreshLive={() => void refreshLiveGames(true)}
             onChangeStake={setStake}
             onTogglePick={handleTogglePick}
-            onOpenDfsForSport={(sport) => {
-              setDfsSport(sport);
+            onOpenDfsForGame={(game) => {
+              const targetSport: Sport =
+                game.sport === 'NFL' ? 'NFL_SD' : game.sport === 'NHL' ? 'NHL' : 'NBA';
+              setDfsSport(targetSport);
+              setSelectedDfsEventId(game.eventId);
+              setSelectedDfsMode('SINGLE');
               setTab('DFS');
-              notify(`⚡ Switched to ${sport === 'NFL_SD' ? 'Patriots @ Chiefs Showdown' : sport} DFS Lineup Builder!`);
+              notify(`⚡ Loading live roster for ${game.matchup}...`);
             }}
             onOpenSlipModal={() => setSlipModalOpen(true)}
           />
@@ -550,6 +556,7 @@ export default function App() {
 
         {tab === 'PICKEM' && (
           <PickemPropsView
+            liveGames={games}
             stake={stake}
             onChangeStake={setStake}
             onSaveEntryToTracker={async (entry) => {
@@ -567,7 +574,7 @@ export default function App() {
                 setTab('TRACKER');
                 notify(`💾 Saved ${entry.title} to My Bet Tracker!`);
               } catch {
-                notify('⚠️ Could not save Pick\'em entry. Please try again.');
+                notify("⚠️ Could not save Pick'em entry. Please try again.");
               }
             }}
             onShareEntry={(payload) => setSharePayload(payload)}
@@ -579,9 +586,16 @@ export default function App() {
           <SimpleDfsBuilder
             sport={dfsSport}
             site={dfsSite}
+            liveGames={games}
+            selectedGameEventId={selectedDfsEventId}
+            selectedGameMode={selectedDfsMode}
             isProUnlocked={isProUnlocked}
             onChangeSport={setDfsSport}
             onChangeSite={setDfsSite}
+            onSelectGame={(eventId, mode) => {
+              setSelectedDfsEventId(eventId);
+              setSelectedDfsMode(mode);
+            }}
             onSaveLineup={(lu, label, cName) => void handleSaveDfsLineup(lu, label, cName)}
             onOpenProModal={() => setProModalOpen(true)}
             onNotify={notify}

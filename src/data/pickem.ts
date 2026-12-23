@@ -720,3 +720,75 @@ export function pickemLegsToBetSlipPicks(
     odds: -115,
   }));
 }
+
+/**
+ * Dynamically derives fresh PrizePicks / Underdog / Dabble player props from TODAY'S live games!
+ */
+export function buildLivePickemProps(
+  liveGames: Array<{
+    id: string;
+    sport: BettingSport;
+    matchup: string;
+    awayAbbr: string;
+    homeAbbr: string;
+    time: string;
+    total: number;
+    isToday?: boolean;
+    props: Array<{
+      id: string;
+      label: string;
+      edge: string;
+      playerName?: string;
+      teamAbbr?: string;
+      stat?: string;
+      line?: number;
+      projection?: number;
+    }>;
+  }>
+): PickemProp[] {
+  const out: PickemProp[] = [];
+  const seen = new Set<string>();
+
+  for (const g of liveGames) {
+    if (g.sport !== 'NBA' && g.sport !== 'NFL' && g.sport !== 'NHL') continue;
+    for (const p of g.props) {
+      if (!p.playerName || !p.stat || typeof p.line !== 'number' || p.line <= 0) continue;
+      const key = `${p.playerName.toLowerCase()}_${p.stat}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      const team = p.teamAbbr || g.homeAbbr;
+      const opp = team === g.homeAbbr ? g.awayAbbr : g.homeAbbr;
+      const baseLine = p.line;
+      const proj = p.projection ?? Number((baseLine * 1.07).toFixed(1));
+      const highPaceBonus =
+        (g.sport === 'NBA' && g.total >= 228) || (g.sport === 'NFL' && g.total >= 48) || (g.sport === 'NHL' && g.total >= 6.5);
+      const winProbPct = Number(
+        Math.min(63.2, Math.max(57.4, 58.2 + (highPaceBonus ? 2.4 : 0.8) + (g.isToday ? 1.1 : 0))).toFixed(1)
+      );
+
+      out.push({
+        id: `live_pk_${p.id}`,
+        player: p.playerName,
+        team,
+        opp,
+        matchup: g.matchup,
+        sport: g.sport,
+        stat: p.stat,
+        gameTime: g.time,
+        lines: {
+          PRIZEPICKS: baseLine,
+          UNDERDOG: baseLine > 20 ? Number((baseLine - 0.5).toFixed(1)) : baseLine,
+          DABBLE: baseLine > 10 ? Number((baseLine - 0.5).toFixed(1)) : baseLine,
+        },
+        projection: proj,
+        recommended: 'MORE',
+        winProbPct,
+        correlationTag: highPaceBonus ? `${g.total} O/U Shootout` : undefined,
+        note: `${p.edge} in ${g.matchup} (O/U ${g.total}).`,
+      });
+    }
+  }
+
+  return out.length >= 6 ? out : PICKEM_PROPS_DEC21;
+}
